@@ -234,7 +234,7 @@ performanceTest.mustRunAfter integrationTest
 performanceTest.onlyIf { !project.hasProperty('skipPerformanceTest') }
 
 tasks.withType(Test).configureEach {
-    reports.html.getOutputLocation().set(file("${reporting.baseDirectory}/${name}"))
+    reports.html.outputLocation.set(reporting.baseDirectory.dir(name))
     testLogging {
         // set options for log level LIFECYCLE
         events TestLogEvent.FAILED,
