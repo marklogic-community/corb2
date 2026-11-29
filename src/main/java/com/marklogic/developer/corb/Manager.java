@@ -1507,8 +1507,7 @@ public class Manager extends AbstractManager implements Closeable {
                 LOG.log(INFO, MessageFormat.format("received {0,number}/{1,number}{2}", urisCount, expectedTotalCount, redactUris ? "" : ": " + uri));
             }
             if (0 == urisCount % 25000) {
-                long totalMemory = Runtime.getRuntime().totalMemory(); //according to java doc this value may vary over time
-                logIfLowMemory(totalMemory);
+                logIfLowMemory();
             }
         }
         if (monitor != null) {
@@ -1518,16 +1517,27 @@ public class Manager extends AbstractManager implements Closeable {
     }
 
     /**
-     * Logs a warning if available memory is low (less than 20% of total).
-     *
-     * @param totalMemory the total available memory in bytes
+     * Logs a warning if the memory still available to the JVM is low (less than 20% of max heap).
+     * Available memory is the heap headroom the JVM can still grow into (maxMemory - used),
+     * not just the free portion of the currently committed heap.
      */
-    protected void logIfLowMemory(long totalMemory) {
-        long freeMemory = Runtime.getRuntime().freeMemory();
-        if (freeMemory < totalMemory * 0.2d) { //less than 20% of total memory
+    protected void logIfLowMemory() {
+        Runtime runtime = Runtime.getRuntime();
+        logIfLowMemory(runtime.maxMemory(), runtime.totalMemory(), runtime.freeMemory());
+    }
+
+    protected void logIfLowMemory(long maxMemory, long totalMemory, long freeMemory) {
+        if (maxMemory == Long.MAX_VALUE) { // no inherent limit, nothing meaningful to compare against
+            return;
+        }
+        long usedMemory = totalMemory - freeMemory;
+        long availableMemory = maxMemory - usedMemory;
+        if (availableMemory < maxMemory * 0.2d) { // less than 20% of max heap
             final int megabytes = 1024 * 1024;
-            LOG.log(WARNING, () -> MessageFormat.format("free memory: {0,number} MiB of {1,number}", freeMemory / megabytes, totalMemory / megabytes));
-            LOG.warning("Consider increasing max heap size and using -XX:+UseConcMarkSweepGC");
+            LOG.log(WARNING, () -> MessageFormat.format(
+                "low memory: {0,number} MiB available of {1,number} MiB max heap ({2,number} MiB used)",
+                availableMemory / megabytes, maxMemory / megabytes, usedMemory / megabytes));
+            LOG.warning("Consider increasing max heap size (-Xmx) or using DISK-QUEUE to avoid holding all URIs in memory");
         }
     }
 
