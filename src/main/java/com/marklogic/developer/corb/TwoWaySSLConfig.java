@@ -179,9 +179,9 @@ public class TwoWaySSLConfig extends AbstractSSLConfig {
                         KeyManager[] keyManagers = getKeyManagers();
                         TrustManager[] trustManagers = getTrustManagers();
 
-                        SSLContext sslContext = getSSLContextInstance(getEnabledProtocols());
-                        sslContext.init(keyManagers, trustManagers, null);
-                        context = sslContext;
+                        context = getSSLContextInstance(getEnabledProtocols());
+                        context.init(keyManagers, trustManagers, null);
+                        sslContext = context;
                     } catch (Exception e) {
                         throw new IllegalStateException("Unable to create SSLContext in TwoWaySSLOptions", e);
                     }
