@@ -1764,7 +1764,7 @@ class ManagerTest {
     void testLogIfNotLowMemory() {
         testLogger.clear();
         try (Manager manager = new Manager()) {
-            manager.logIfLowMemory(Runtime.getRuntime().totalMemory());
+            manager.logIfLowMemory(100, 30, 20);
         }
         List<LogRecord> records = testLogger.getLogRecords();
         assertEquals(0, records.size());
@@ -1774,7 +1774,7 @@ class ManagerTest {
     void testLogLowMemory() {
         testLogger.clear();
         try (Manager manager = new Manager()) {
-            manager.logIfLowMemory(Runtime.getRuntime().freeMemory() * 6);
+            manager.logIfLowMemory(100, 90, 5);
         }
         List<LogRecord> records = testLogger.getLogRecords();
         assertEquals(2, records.size());
