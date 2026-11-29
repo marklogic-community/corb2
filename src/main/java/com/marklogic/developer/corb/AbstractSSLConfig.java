@@ -281,7 +281,7 @@ public abstract class AbstractSSLConfig implements SSLConfig {
                     }
                     properties.load(is);
                 } catch (IOException e) {
-                    LOG.log(Level.SEVERE, () -> MessageFormat.format("Error loading ssl properties file {0}", SSL_PROPERTIES_FILE));
+                    LOG.log(Level.SEVERE, () -> MessageFormat.format("Error loading ssl properties file {0}", securityFileName));
                     throw new RuntimeException(e);
                 }
             } else {
