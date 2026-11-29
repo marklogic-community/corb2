@@ -66,6 +66,8 @@ import java.security.NoSuchAlgorithmException;
  */
 public class OneWaySSLConfig extends AbstractSSLConfig {
 
+    private volatile SSLContext sslContext;
+
     /**
      * Creates and configures an SSLContext for one-way SSL/TLS authentication.
      * <p>
@@ -89,11 +91,20 @@ public class OneWaySSLConfig extends AbstractSSLConfig {
      */
     @Override
     public SSLContext getSSLContext() throws NoSuchAlgorithmException, KeyManagementException {
-        loadPropertiesFile();
-        TrustManager[] trustManager = getTrustManagers();
-        SSLContext sslContext = getSSLContextInstance(getEnabledProtocols());
-        sslContext.init(null, trustManager, null);
-        return sslContext;
+        SSLContext context = sslContext;
+        if (context == null) {
+            synchronized (this) {
+                context = sslContext;
+                if (context == null) {
+                    loadPropertiesFile();
+                    TrustManager[] trustManager = getTrustManagers();
+                    context = getSSLContextInstance(getEnabledProtocols());
+                    context.init(null, trustManager, null);
+                    sslContext = context;
+                }
+            }
+        }
+        return context;
     }
 
 }

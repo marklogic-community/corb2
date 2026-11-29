@@ -62,6 +62,8 @@ public class TwoWaySSLConfig extends AbstractSSLConfig {
 
     private static final Logger LOG = Logger.getLogger(TwoWaySSLConfig.class.getName());
 
+    private volatile SSLContext sslContext;
+
     /**
      * Property name for SSL cipher suites configuration.
      *
@@ -167,18 +169,26 @@ public class TwoWaySSLConfig extends AbstractSSLConfig {
      */
     @Override
     public SSLContext getSSLContext() throws NoSuchAlgorithmException, KeyManagementException {
+        SSLContext context = sslContext;
+        if (context == null) {
+            synchronized (this) {
+                context = sslContext;
+                if (context == null) {
+                    loadPropertiesFile();
+                    try {
+                        KeyManager[] keyManagers = getKeyManagers();
+                        TrustManager[] trustManagers = getTrustManagers();
 
-        loadPropertiesFile();
-        try {
-            KeyManager[] keyManagers = getKeyManagers();
-            TrustManager[] trustManagers = getTrustManagers();
-
-            SSLContext sslContext = getSSLContextInstance(getEnabledProtocols());
-            sslContext.init(keyManagers, trustManagers, null);
-            return sslContext;
-        } catch (Exception e) {
-            throw new IllegalStateException("Unable to create SSLContext in TwoWaySSLOptions", e);
+                        SSLContext sslContext = getSSLContextInstance(getEnabledProtocols());
+                        sslContext.init(keyManagers, trustManagers, null);
+                        context = sslContext;
+                    } catch (Exception e) {
+                        throw new IllegalStateException("Unable to create SSLContext in TwoWaySSLOptions", e);
+                    }
+                }
+            }
         }
+        return context;
     }
 
     /**
