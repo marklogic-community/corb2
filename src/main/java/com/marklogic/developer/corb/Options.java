@@ -1368,6 +1368,23 @@ public final class Options {
     public static final String XCC_SOCKET_TIMEOUT = "XCC-SOCKET-TIMEOUT";
 
     /**
+     * Maximum total time, in seconds, that a single XCC submitRequest or insertContent call may take,
+     * including connect, TLS handshake, request write, and response read. When exceeded, the worker
+     * thread is interrupted, the ContentSource is marked as errored, and the request is retried
+     * (subject to {@link #XCC_CONNECTION_RETRY_LIMIT}). This guards against phases that
+     * {@link #XCC_SOCKET_TIMEOUT} does not cover, such as a TLS handshake with a load balancer node
+     * that accepts the TCP connection but never responds. A value of 0 or less disables it. Default is 0.
+     * Set it comfortably above the longest expected module execution, since a request that exceeds it
+     * will be re-executed.
+     * @since 2.6.1
+     */
+    @Usage(description = "Maximum total time, in seconds, that a single XCC request may take, including connect, "
+            + "TLS handshake, request write, and response read. When exceeded, the request is interrupted and retried "
+            + "on another ContentSource. Set it above the longest expected module execution, as timed out requests "
+            + "are re-executed. A value of 0 or less disables it. Default is 0.")
+    public static final String XCC_REQUEST_TIMEOUT = "XCC-REQUEST-TIMEOUT";
+
+    /**
      * Connection string to MarkLogic XDBC Server.
      */
     @Usage(description = "Connection string to MarkLogic XDBC Server. Supports multiple connection strings separated by comma.")

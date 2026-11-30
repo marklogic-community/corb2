@@ -19,6 +19,7 @@
 package com.marklogic.developer.corb;
 
 import static com.marklogic.developer.corb.Options.CONNECTION_POLICY;
+import static com.marklogic.developer.corb.Options.XCC_REQUEST_TIMEOUT;
 import static java.util.logging.Level.INFO;
 import static java.util.logging.Level.WARNING;
 
@@ -36,6 +37,10 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Random;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -166,6 +171,39 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
      */
     protected final Map<ContentSource, Long> renewalTimeForContentSource = new HashMap<>();
 
+    /**
+     * IP address captured when each ContentSource was added to the pool.
+     * XCC's {@code SingleHostAddress.getAddress()} performs a DNS lookup on every call and, for SSL
+     * providers, reports the current DNS answer rather than the address the pooled sockets connect to.
+     * Capturing it once keeps the bookkeeping accurate and keeps DNS lookups out of the pool monitor.
+     */
+    protected final Map<ContentSource, String> ipAddressForContentSource = new HashMap<>();
+
+    /**
+     * "hostname:port" captured when each ContentSource was added to the pool.
+     * Avoids DNS lookups performed by {@code ConnectionProvider.getHostName()}.
+     */
+    protected final Map<ContentSource, String> hostAndPortForContentSource = new HashMap<>();
+
+    /**
+     * Interval between repeated interrupts once a request deadline has expired.
+     * XCC swallows interrupts in its internal retry sleep, so a single interrupt is not sufficient.
+     */
+    protected static final long REQUEST_DEADLINE_REINTERRUPT_MILLIS = 1000L;
+
+    /**
+     * Maximum total duration in milliseconds for a submitRequest/insertContent call.
+     * Value of 0 or less disables the deadline.
+     * Initialized from {@link Options#XCC_REQUEST_TIMEOUT} property.
+     */
+    protected long requestTimeoutMillis = 0;
+
+    /**
+     * Scheduler that interrupts worker threads whose request exceeds {@link #requestTimeoutMillis}.
+     * Created lazily on first use.
+     */
+    private ScheduledExecutorService requestDeadlineScheduler;
+
 
     /**
      * Maximum number of consecutive errors before a host is removed from the pool.
@@ -268,6 +306,11 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
             retryInterval = getConnectRetryInterval();
             retryLimit = getConnectRetryLimit();
             hostRetryLimit = getConnectHostRetryLimit();
+            int requestTimeoutSeconds = getIntProperty(XCC_REQUEST_TIMEOUT);
+            requestTimeoutMillis = requestTimeoutSeconds > 0 ? requestTimeoutSeconds * 1000L : 0;
+        }
+        if (requestTimeoutMillis > 0) {
+            LOG.log(INFO, "Using {0} of {1} seconds", new Object[]{XCC_REQUEST_TIMEOUT, requestTimeoutMillis / 1000});
         }
         String policy = getProperty(CONNECTION_POLICY);
         if (CONNECTION_POLICY_RANDOM.equals(policy) || CONNECTION_POLICY_LOAD.equals(policy)) {
@@ -308,13 +351,29 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
      * @param contentSource the ContentSource to add
      * @param connectionString the original connection string
      */
-    protected synchronized void addContentSource(ContentSource contentSource, String connectionString) {
-        LOG.log(INFO, String.format("Adding new ContentSource for %s with IP %s", asString(contentSource), getIPAddress(contentSource)));
+    protected void addContentSource(ContentSource contentSource, String connectionString) {
+        //resolve outside of the pool monitor; XCC performs a DNS lookup for these
+        String hostAndPort = asString(contentSource);
+        String ip = getIPAddress(contentSource);
+        addContentSource(contentSource, connectionString, hostAndPort, ip);
+    }
+
+    /**
+     * Adds a ContentSource to the pool using pre-resolved host and IP information.
+     *
+     * @param contentSource the ContentSource to add
+     * @param connectionString the original connection string
+     * @param hostAndPort the "hostname:port" for the ContentSource
+     * @param ip the IP address the ContentSource connects to (may be null)
+     */
+    private synchronized void addContentSource(ContentSource contentSource, String connectionString, String hostAndPort, String ip) {
+        LOG.log(INFO, String.format("Adding new ContentSource for %s with IP %s", hostAndPort, ip));
         contentSources.add(contentSource);
         connectionStringForContentSource.put(contentSource, connectionString);
         renewalTimeForContentSource.put(contentSource, System.currentTimeMillis());
-        ipAddressByHostAndPort.computeIfAbsent(asString(contentSource), key -> new HashSet<>())
-            .add(getIPAddress(contentSource));
+        hostAndPortForContentSource.put(contentSource, hostAndPort);
+        ipAddressForContentSource.put(contentSource, ip);
+        ipAddressByHostAndPort.computeIfAbsent(hostAndPort, key -> new HashSet<>()).add(ip);
     }
 
     /**
@@ -475,6 +534,14 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
      */
     @Override
     public void close() {
+        ScheduledExecutorService scheduler;
+        synchronized (this) {
+            scheduler = requestDeadlineScheduler;
+            requestDeadlineScheduler = null;
+        }
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+        }
         contentSources.clear();
         connectionCountForContentSource.clear();
         connectionStringForContentSource.clear();
@@ -482,6 +549,96 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
         errorTimeForContentSource.clear();
         ipAddressByHostAndPort.clear();
         renewalTimeForContentSource.clear();
+        ipAddressForContentSource.clear();
+        hostAndPortForContentSource.clear();
+    }
+
+    /**
+     * Starts a deadline for an XCC request executing on the current thread.
+     *
+     * @return the deadline, or null if {@link Options#XCC_REQUEST_TIMEOUT} is not enabled
+     */
+    protected RequestDeadline startRequestDeadline() {
+        if (requestTimeoutMillis <= 0) {
+            return null;
+        }
+        ScheduledExecutorService scheduler;
+        synchronized (this) {
+            if (requestDeadlineScheduler == null) {
+                requestDeadlineScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+                    Thread thread = new Thread(runnable, "corb-xcc-request-deadline");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+            }
+            scheduler = requestDeadlineScheduler;
+        }
+        RequestDeadline deadline = new RequestDeadline(Thread.currentThread());
+        deadline.schedule(scheduler, requestTimeoutMillis, REQUEST_DEADLINE_REINTERRUPT_MILLIS);
+        return deadline;
+    }
+
+    /**
+     * Enforces a hard upper bound on an XCC request.
+     * <p>
+     * {@code RequestOptions.setTimeoutMillis} (XCC-SOCKET-TIMEOUT) only applies while XCC reads the response.
+     * Connect, TLS handshake, and request write are unbounded, so a peer that accepts TCP but never completes
+     * the TLS handshake (e.g. a load balancer node being drained) blocks the worker thread indefinitely.
+     * Interrupting a thread blocked on a {@link java.nio.channels.SocketChannel} closes the channel and raises
+     * {@link java.nio.channels.ClosedByInterruptException}, which XCC converts into a ServerConnectionException.
+     * Because XCC retries internally and swallows interrupts while sleeping between retries, the interrupt
+     * is repeated until the request returns.
+     */
+    protected static final class RequestDeadline implements Runnable {
+        private final Thread thread;
+        private boolean active = true;
+        private boolean expired = false;
+        private ScheduledFuture<?> future;
+
+        RequestDeadline(Thread thread) {
+            this.thread = thread;
+        }
+
+        synchronized void schedule(ScheduledExecutorService scheduler, long timeoutMillis, long repeatMillis) {
+            try {
+                future = scheduler.scheduleWithFixedDelay(this, timeoutMillis, repeatMillis, TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.RejectedExecutionException ex) {
+                LOG.log(WARNING, "Unable to schedule XCC request deadline; pool is closed", ex);
+            }
+        }
+
+        @Override
+        public synchronized void run() {
+            if (active) {
+                if (!expired) {
+                    LOG.log(WARNING, "XCC request on thread {0} exceeded {1}; interrupting", new Object[]{thread.getName(), XCC_REQUEST_TIMEOUT});
+                }
+                expired = true;
+                thread.interrupt();
+            }
+        }
+
+        /**
+         * Stops the deadline. Must be called from the thread executing the request.
+         * If the deadline fired, the interrupt status set by this deadline is cleared so that it does
+         * not leak into retries or subsequent work (e.g. writing export files with interruptible channels).
+         *
+         * @return true if the deadline expired while the request was executing
+         */
+        boolean finish() {
+            boolean wasExpired;
+            synchronized (this) {
+                active = false;
+                wasExpired = expired;
+                if (future != null) {
+                    future.cancel(false);
+                }
+            }
+            if (wasExpired) {
+                Thread.interrupted();
+            }
+            return wasExpired;
+        }
     }
 
     /**
@@ -613,6 +770,9 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
         }
 
         ContentSource freshContentSource = createFreshContentSource(xccConnectionString);
+        //resolve outside of the pool monitor; XCC performs a DNS lookup for these
+        String freshHostAndPort = freshContentSource != null ? asString(freshContentSource) : null;
+        String freshIP = freshContentSource != null ? getIPAddress(freshContentSource) : null;
         synchronized (this) {
             if (!contentSources.contains(contentSource)) {
                 return;
@@ -624,13 +784,12 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
                     return;
                 }
                 String currentIP = getIPAddress(contentSource);
-                String freshIP = getIPAddress(freshContentSource);
                 Long errorCount = errorCountForContentSource.get(contentSource);
                 Long errorTime = errorTimeForContentSource.get(contentSource);
                 remove(contentSource);
-                if (!ipAddressByHostAndPort.getOrDefault(asString(freshContentSource), Collections.emptySet())
+                if (!ipAddressByHostAndPort.getOrDefault(freshHostAndPort, Collections.emptySet())
                     .contains(freshIP)) {
-                    addContentSource(freshContentSource, xccConnectionString);
+                    addContentSource(freshContentSource, xccConnectionString, freshHostAndPort, freshIP);
                     if (currentIP != null && currentIP.equals(freshIP)) {
                         if (errorCount != null) {
                             errorCountForContentSource.put(freshContentSource, errorCount);
@@ -641,10 +800,12 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
                     }
                 }
             } else if (freshContentSource != null &&
-                !ipAddressByHostAndPort.getOrDefault(asString(freshContentSource), Collections.emptySet())
-                    .contains(getIPAddress(freshContentSource)) &&
-                haveDifferentIP(contentSource, freshContentSource)) {
-                addContentSource(freshContentSource, xccConnectionString);
+                !ipAddressByHostAndPort.getOrDefault(freshHostAndPort, Collections.emptySet()).contains(freshIP)) {
+                String currentIP = getIPAddress(contentSource);
+                if (currentIP != null && !currentIP.equals(freshIP)) {
+                    LOG.log(Level.FINE, () -> String.format("%s IP changed from: %s to: %s", freshHostAndPort, currentIP, freshIP));
+                    addContentSource(freshContentSource, xccConnectionString, freshHostAndPort, freshIP);
+                }
             }
         }
     }
@@ -685,6 +846,11 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
      * @return the IP address as a string, or null if not available
      */
     protected String getIPAddress(ContentSource contentSource) {
+        synchronized (this) {
+            if (ipAddressForContentSource.containsKey(contentSource)) {
+                return ipAddressForContentSource.get(contentSource);
+            }
+        }
         String ip = null;
         ConnectionProvider connectionProvider = contentSource.getConnectionProvider();
         if (connectionProvider instanceof SingleHostAddress) {
@@ -721,6 +887,8 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
         ipAddressByHostAndPort.getOrDefault(asString(contentSource), Collections.emptySet())
             .remove(getIPAddress(contentSource));
         renewalTimeForContentSource.remove(contentSource);
+        hostAndPortForContentSource.remove(contentSource);
+        ipAddressForContentSource.remove(contentSource);
     }
 
     /**
@@ -734,6 +902,12 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
     protected String asString(ContentSource contentSource) {
         if (contentSource == null) {
             return "null";
+        }
+        synchronized (this) {
+            String hostAndPort = hostAndPortForContentSource.get(contentSource);
+            if (hostAndPort != null) {
+                return hostAndPort;
+            }
         }
         ConnectionProvider provider = contentSource.getConnectionProvider();
         return String.format("%s:%d", provider.getHostName(), provider.getPort());
@@ -1026,7 +1200,8 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
             checkUnsupported(method);
 
 			//NOTE: We only need to track connection counts for LOAD policy
-			if (isSubmitRequest(method) || isInsertContent(method)) {
+			boolean isRequest = isSubmitRequest(method) || isInsertContent(method);
+			if (isRequest) {
 				if (isSubmitRequest(method)) {
                     validRequest(args);
                 }
@@ -1040,10 +1215,23 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
 				if (retryProxy != null && isClose(method)) {
 					retryProxy.close(); //Use proxy only as there can be multiple retry attempts in a chain.
 				}
-				Object obj = method.invoke(target, args);
+				Object obj;
+				RequestDeadline deadline = isRequest ? contentSourcePool.startRequestDeadline() : null;
+				try {
+					obj = method.invoke(target, args);
+				} catch (InvocationTargetException exc) {
+					if (deadline != null && deadline.finish()) {
+						throw asRequestTimeout(exc, args);
+					}
+					throw exc;
+				} finally {
+					if (deadline != null) {
+						deadline.finish(); //idempotent; clears interrupt status set by the deadline
+					}
+				}
 				//TODO: connection is held longer for streaming result sequence even after request is submitted.
 				//We are ok now as we only use streaming results for query uris loader.
-				if (isSubmitRequest(method) || isInsertContent(method)) {
+				if (isRequest) {
 					contentSourcePool.success(contentSource);
 					if (contentSourcePool.isLoadPolicy()) {
                         contentSourcePool.release(contentSource);
@@ -1107,6 +1295,29 @@ public class DefaultContentSourcePool extends AbstractContentSourcePool {
                 throw exc;
             }
         }
+
+		/**
+		 * Converts the failure of a request that exceeded {@link Options#XCC_REQUEST_TIMEOUT} into a
+		 * ServerConnectionException so that the standard error tracking and retry/failover logic applies.
+		 *
+		 * @param exc the exception raised by the interrupted request
+		 * @param args the original method arguments
+		 * @return an InvocationTargetException wrapping a ServerConnectionException
+		 */
+		protected InvocationTargetException asRequestTimeout(InvocationTargetException exc, Object... args) {
+			Throwable cause = exc.getCause();
+			String host = contentSourcePool.asString(contentSource);
+			LOG.log(WARNING, "Request to {0} exceeded {1} of {2} seconds and was interrupted",
+				new Object[]{host, XCC_REQUEST_TIMEOUT, contentSourcePool.requestTimeoutMillis / 1000});
+			if (cause instanceof ServerConnectionException) {
+				return exc;
+			}
+			Request request = args != null && args.length > 0 && args[0] instanceof Request
+				? (Request) args[0] : target.newAdhocQuery(EMPTY_SEQ);
+			ServerConnectionException timeout = new ServerConnectionException(
+				"Request to " + host + " exceeded " + XCC_REQUEST_TIMEOUT, request, cause);
+			return new InvocationTargetException(timeout);
+		}
 
 		/**
 		 * Validates that the request is a supported type.

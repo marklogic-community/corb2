@@ -24,6 +24,7 @@ import static com.marklogic.developer.corb.DefaultContentSourcePool.CONNECTION_P
 import static com.marklogic.developer.corb.Options.CONNECTION_POLICY;
 import static com.marklogic.developer.corb.Options.XCC_CONNECTION_RETRY_INTERVAL;
 import static com.marklogic.developer.corb.Options.XCC_CONNECTION_RETRY_LIMIT;
+import static com.marklogic.developer.corb.Options.XCC_REQUEST_TIMEOUT;
 import static com.marklogic.developer.corb.TestUtils.clearSystemProperties;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -33,13 +34,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.lang.reflect.Proxy;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
 import java.util.stream.IntStream;
 
 import com.marklogic.xcc.Content;
 import com.marklogic.xcc.ContentSource;
 import com.marklogic.xcc.spi.ConnectionProvider;
+import com.marklogic.xcc.spi.SingleHostAddress;
 import com.marklogic.xcc.types.XdmVariable;
 
 import com.marklogic.xcc.ResultSequence;
@@ -756,6 +762,148 @@ class DefaultContentSourcePoolTest {
         } catch (RequestException | CorbException ex) {
             fail();
         }
+	}
+
+	@Test
+	void testRequestDeadlineInterruptsBlockedSubmitAndFailsOver() throws RequestException, CorbException {
+		ContentSource stuckSource = mock(ContentSource.class);
+		Session stuckSession = mock(SessionImpl.class);
+		ContentSource healthySource = mock(ContentSource.class);
+		Session healthySession = mock(SessionImpl.class);
+		AdhocImpl request = mock(AdhocImpl.class);
+		ResultSequence result = mock(ResultSequence.class);
+		when(request.getVariables()).thenReturn(new XdmVariable[0]);
+		when(stuckSource.newSession()).thenReturn(stuckSession);
+		when(stuckSource.getConnectionProvider()).thenReturn(new SocketPoolProvider(localhost, 8001));
+		when(healthySource.newSession()).thenReturn(healthySession);
+		when(healthySource.getConnectionProvider()).thenReturn(new SocketPoolProvider(localhost, 8002));
+		when(stuckSession.newAdhocQuery(any())).thenReturn(request);
+		when(healthySession.newAdhocQuery(any())).thenReturn(request);
+		when(healthySession.submitRequest(any())).thenReturn(result);
+		//emulate a TLS handshake that never completes, and XCC's internal retry swallowing the first interrupt
+		when(stuckSession.submitRequest(any())).thenAnswer(invocation -> {
+			try {
+				new CountDownLatch(1).await();
+			} catch (InterruptedException swallowed) {
+				//XCC AbstractRequestController.sleepFor ignores interrupts
+			}
+			try {
+				new CountDownLatch(1).await();
+			} catch (InterruptedException ex) {
+				throw new ServerConnectionException("ClosedByInterruptException", request, ex);
+			}
+			return null;
+		});
+
+		try (DefaultContentSourcePool contentSourcePool = new DefaultContentSourcePool()) {
+			contentSourcePool.init(null, null, "");
+			contentSourcePool.shouldRenewContentSource = false;
+			contentSourcePool.retryLimit = 1;
+			contentSourcePool.retryInterval = 0;
+			contentSourcePool.requestTimeoutMillis = 100;
+			contentSourcePool.addContentSource(stuckSource, "xcc://localhost:8001");
+			contentSourcePool.addContentSource(healthySource, "xcc://localhost:8002");
+
+			ResultSequence gotResult = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+				ResultSequence rs = contentSourcePool.get().newSession().submitRequest(request);
+				assertFalse(Thread.currentThread().isInterrupted(), "deadline interrupt must not leak");
+				return rs;
+			});
+
+			assertEquals(result, gotResult);
+			assertEquals(1L, contentSourcePool.errorCount(stuckSource));
+		}
+	}
+
+	@Test
+	void testRequestDeadlineConvertsNonConnectionFailureToConnectionException() throws RequestException, CorbException {
+		ContentSource stuckSource = mock(ContentSource.class);
+		Session stuckSession = mock(SessionImpl.class);
+		AdhocImpl request = mock(AdhocImpl.class);
+		when(request.getVariables()).thenReturn(new XdmVariable[0]);
+		when(stuckSource.newSession()).thenReturn(stuckSession);
+		when(stuckSource.getConnectionProvider()).thenReturn(new SocketPoolProvider(localhost, 8001));
+		when(stuckSession.newAdhocQuery(any())).thenReturn(request);
+		when(stuckSession.submitRequest(any())).thenAnswer(invocation -> {
+			try {
+				new CountDownLatch(1).await();
+			} catch (InterruptedException ex) {
+				throw new RequestException("interrupted", request, ex);
+			}
+			return null;
+		});
+
+		try (DefaultContentSourcePool contentSourcePool = new DefaultContentSourcePool()) {
+			contentSourcePool.init(null, null, "");
+			contentSourcePool.shouldRenewContentSource = false;
+			contentSourcePool.retryLimit = 0;
+			contentSourcePool.retryInterval = 0;
+			contentSourcePool.requestTimeoutMillis = 100;
+			contentSourcePool.addContentSource(stuckSource, "xcc://localhost:8001");
+
+			Session session = contentSourcePool.get().newSession();
+			assertThrows(ServerConnectionException.class, () -> session.submitRequest(request));
+			assertEquals(1L, contentSourcePool.errorCount(stuckSource));
+			assertFalse(Thread.currentThread().isInterrupted());
+		}
+	}
+
+	@Test
+	void testRequestDeadlineDisabledByDefault() {
+		try (DefaultContentSourcePool contentSourcePool = new DefaultContentSourcePool()) {
+			contentSourcePool.init(null, null, "");
+			assertEquals(0, contentSourcePool.requestTimeoutMillis);
+			assertNull(contentSourcePool.startRequestDeadline());
+		}
+	}
+
+	@Test
+	void testRequestTimeoutOption() {
+		Properties properties = new Properties();
+		properties.setProperty(XCC_REQUEST_TIMEOUT, "45");
+		try (DefaultContentSourcePool contentSourcePool = new DefaultContentSourcePool()) {
+			contentSourcePool.init(properties, null, "");
+			assertEquals(45000L, contentSourcePool.requestTimeoutMillis);
+		}
+	}
+
+	@Test
+	void testRequestDeadlineFinishClearsOwnInterruptOnly() {
+		DefaultContentSourcePool.RequestDeadline expired = new DefaultContentSourcePool.RequestDeadline(Thread.currentThread());
+		expired.run();
+		assertTrue(Thread.currentThread().isInterrupted());
+		assertTrue(expired.finish());
+		assertFalse(Thread.currentThread().isInterrupted());
+
+		DefaultContentSourcePool.RequestDeadline finished = new DefaultContentSourcePool.RequestDeadline(Thread.currentThread());
+		assertFalse(finished.finish());
+		finished.run(); //fires after the request completed
+		assertFalse(Thread.currentThread().isInterrupted());
+	}
+
+	@Test
+	void testIPAddressAndHostCapturedOnceWhenAdded() {
+		ContentSource contentSource = mock(ContentSource.class);
+		ConnectionProvider provider = mock(ConnectionProvider.class, withSettings().extraInterfaces(SingleHostAddress.class));
+		when(((SingleHostAddress) provider).getAddress()).thenReturn(new InetSocketAddress(InetAddress.getLoopbackAddress(), 8000));
+		when(provider.getHostName()).thenReturn(localhost);
+		when(provider.getPort()).thenReturn(8000);
+		when(contentSource.getConnectionProvider()).thenReturn(provider);
+
+		DefaultContentSourcePool contentSourcePool = new DefaultContentSourcePool();
+		contentSourcePool.addContentSource(contentSource, localhostXccUri);
+		//simulate XCC reporting the current DNS answer, which differs from the address the sockets use
+		when(((SingleHostAddress) provider).getAddress()).thenReturn(new InetSocketAddress("10.0.0.99", 8000));
+
+		assertEquals("127.0.0.1", contentSourcePool.getIPAddress(contentSource));
+		assertEquals("localhost:8000", contentSourcePool.asString(contentSource));
+		verify((SingleHostAddress) provider, times(1)).getAddress();
+		verify(provider, times(1)).getHostName();
+
+		contentSourcePool.remove(contentSource);
+		assertFalse(contentSourcePool.ipAddressForContentSource.containsKey(contentSource));
+		assertFalse(contentSourcePool.hostAndPortForContentSource.containsKey(contentSource));
+		assertTrue(contentSourcePool.ipAddressByHostAndPort.get("localhost:8000").isEmpty());
 	}
 
 	@Test
