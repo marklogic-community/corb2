@@ -54,10 +54,9 @@ class JobBuilderHandlerTest {
 
     @Test
     void handlePropertiesRequestDecodesFormValues() throws Exception {
-        Headers headers = new Headers();
         HttpExchange exchange = exchangeFor(JobBuilderHandler.BUILDER_PROPERTIES_PATH, "POST",
             Options.PROCESS_MODULE + "=%2Fext%2Fprocess.xqy&" + JobBuilderService.PARAM_DOWNLOAD_FILE_NAME + "=nightly%20run");
-        headers = exchange.getResponseHeaders();
+        Headers headers = exchange.getResponseHeaders();
         ByteArrayOutputStream out = (ByteArrayOutputStream) exchange.getResponseBody();
 
         JobBuilderService service = mock(JobBuilderService.class);

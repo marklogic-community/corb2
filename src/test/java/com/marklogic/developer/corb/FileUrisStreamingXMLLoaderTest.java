@@ -97,6 +97,8 @@ class FileUrisStreamingXMLLoaderTest {
         } catch (CorbException ex) {
             LOG.log(Level.SEVERE, null, ex);
             fail();
+        } finally {
+            loader.close();
         }
     }
 
@@ -111,6 +113,8 @@ class FileUrisStreamingXMLLoaderTest {
         } catch (CorbException ex) {
             LOG.log(Level.SEVERE, null, ex);
             fail();
+        } finally {
+            loader.close();
         }
     }
 
@@ -366,6 +370,7 @@ class FileUrisStreamingXMLLoaderTest {
             LOG.log(Level.SEVERE, null, ex);
             fail();
         }
+        assertNotNull(tempDir);
         assertEquals(0, tempDir.getParent().compareTo(Paths.get(BUU_DIR)));
     }
 

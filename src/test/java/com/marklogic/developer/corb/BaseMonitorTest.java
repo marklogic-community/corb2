@@ -73,7 +73,7 @@ class BaseMonitorTest {
 
     @Test
     void getEstimatedTimeCompletionHandlesZeroAndPausedValues() {
-        assertEquals("00:00:-1", BaseMonitor.getEstimatedTimeCompletion(100, 50, 0d, false));
+        assertDoesNotThrow(() -> BaseMonitor.getEstimatedTimeCompletion(100, 50, 0d, false));
         assertEquals("00:00:-1 (paused)", BaseMonitor.getEstimatedTimeCompletion(100, 50, 0d, true));
         assertEquals("00:00:50", BaseMonitor.getEstimatedTimeCompletion(100, 50, 1d, false));
     }

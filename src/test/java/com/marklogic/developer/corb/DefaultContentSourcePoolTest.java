@@ -244,10 +244,12 @@ class DefaultContentSourcePoolTest {
             ContentSource contentSource = contentSourcePool.get();
             if (contentSource == null) {
                 fail("ContentSource should not be null");
+                return;
             }
-            Session session = contentSource.newSession();
-            assertTrue(Proxy.isProxyClass(session.getClass()));
-            assertEquals(session, DefaultContentSourcePool.getSessionFromProxy(session));
+            try (Session session = contentSource.newSession()) {
+                assertTrue(Proxy.isProxyClass(session.getClass()));
+                assertEquals(session, DefaultContentSourcePool.getSessionFromProxy(session));
+            }
         } catch ( CorbException ex) {
             fail();
         }
@@ -805,9 +807,13 @@ class DefaultContentSourcePoolTest {
 			contentSourcePool.addContentSource(healthySource, "xcc://localhost:8002");
 
 			ResultSequence gotResult = assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
-				ResultSequence rs = contentSourcePool.get().newSession().submitRequest(request);
-				assertFalse(Thread.currentThread().isInterrupted(), "deadline interrupt must not leak");
-				return rs;
+                ContentSource contentSource = contentSourcePool.get();
+                assertNotNull(contentSource);
+                try (Session session = contentSource.newSession()) {
+                    ResultSequence rs = session.submitRequest(request);
+                    assertFalse(Thread.currentThread().isInterrupted(), "deadline interrupt must not leak");
+                    return rs;
+                }
 			});
 
 			assertEquals(result, gotResult);
@@ -841,9 +847,12 @@ class DefaultContentSourcePoolTest {
 			contentSourcePool.requestTimeoutMillis = 100;
 			contentSourcePool.addContentSource(stuckSource, "xcc://localhost:8001");
 
-			Session session = contentSourcePool.get().newSession();
-			assertThrows(ServerConnectionException.class, () -> session.submitRequest(request));
-			assertEquals(1L, contentSourcePool.errorCount(stuckSource));
+			ContentSource contentSource = contentSourcePool.get();
+            assertNotNull(contentSource);
+            try (Session session = contentSource.newSession()) {
+                assertThrows(ServerConnectionException.class, () -> session.submitRequest(request));
+            }
+            assertEquals(1L, contentSourcePool.errorCount(stuckSource));
 			assertFalse(Thread.currentThread().isInterrupted());
 		}
 	}
@@ -890,21 +899,22 @@ class DefaultContentSourcePoolTest {
 		when(provider.getPort()).thenReturn(8000);
 		when(contentSource.getConnectionProvider()).thenReturn(provider);
 
-		DefaultContentSourcePool contentSourcePool = new DefaultContentSourcePool();
-		contentSourcePool.addContentSource(contentSource, localhostXccUri);
-		//simulate XCC reporting the current DNS answer, which differs from the address the sockets use
-		when(((SingleHostAddress) provider).getAddress()).thenReturn(new InetSocketAddress("10.0.0.99", 8000));
+        try (DefaultContentSourcePool contentSourcePool = new DefaultContentSourcePool()) {
+            contentSourcePool.addContentSource(contentSource, localhostXccUri);
+            //simulate XCC reporting the current DNS answer, which differs from the address the sockets use
+            when(((SingleHostAddress) provider).getAddress()).thenReturn(new InetSocketAddress("10.0.0.99", 8000));
 
-		assertEquals("127.0.0.1", contentSourcePool.getIPAddress(contentSource));
-		assertEquals("localhost:8000", contentSourcePool.asString(contentSource));
-		verify((SingleHostAddress) provider, times(1)).getAddress();
-		verify(provider, times(1)).getHostName();
+            assertEquals("127.0.0.1", contentSourcePool.getIPAddress(contentSource));
+            assertEquals("localhost:8000", contentSourcePool.asString(contentSource));
+            verify((SingleHostAddress) provider, times(1)).getAddress();
+            verify(provider, times(1)).getHostName();
 
-		contentSourcePool.remove(contentSource);
-		assertFalse(contentSourcePool.ipAddressForContentSource.containsKey(contentSource));
-		assertFalse(contentSourcePool.hostAndPortForContentSource.containsKey(contentSource));
-		assertTrue(contentSourcePool.ipAddressByHostAndPort.get("localhost:8000").isEmpty());
-	}
+            contentSourcePool.remove(contentSource);
+            assertFalse(contentSourcePool.ipAddressForContentSource.containsKey(contentSource));
+            assertFalse(contentSourcePool.hostAndPortForContentSource.containsKey(contentSource));
+            assertTrue(contentSourcePool.ipAddressByHostAndPort.get("localhost:8000").isEmpty());
+        }
+    }
 
 	@Test
 	void testSubmitWithMockRequestWithFailOver() throws RequestException, CorbException {
@@ -942,10 +952,14 @@ class DefaultContentSourcePoolTest {
             contentSourcePool.connectionStringForContentSource.put(contentSource2, "xcc://localhost:8000");
             //no entries in errorMap
             assertEquals(0, contentSourcePool.errorCountForContentSource.size() );
-            ResultSequence gotResult = contentSourcePool.get().newSession().submitRequest(request);
-            //now there is
-            assertEquals(1, contentSourcePool.errorCountForContentSource.size() );
-            assertEquals(result, gotResult);
+            ContentSource contentSource = contentSourcePool.get();
+            assertNotNull(contentSource);
+            try (Session session = contentSource.newSession()) {
+                ResultSequence gotResult = session.submitRequest(request);
+                //now there is
+                assertEquals(1, contentSourcePool.errorCountForContentSource.size());
+                assertEquals(result, gotResult);
+            }
         }
 	}
 
@@ -999,14 +1013,18 @@ class DefaultContentSourcePoolTest {
             contentSourcePool.init(null, null, "");
             contentSourcePool.contentSources.add(contentSource);
             contentSourcePool.connectionStringForContentSource.put(contentSource, "xcc://user:secret@localhost:8000");
-            ResultSequence gotResult = contentSourcePool.get().newSession().submitRequest(request);
-            //mock result returned
-            assertEquals(result, gotResult);
-            contentSourcePool.error(contentSource);
-            //after an error, still one ContentSource
-            assertEquals(1, contentSourcePool.contentSources.size());
-            //and is the same contentsource, because IP is same
-            assertTrue(contentSourcePool.contentSources.contains(contentSource));
+            ContentSource contentSource1 = contentSourcePool.get();
+            assertNotNull(contentSource1);
+            try (Session session1 = contentSource1.newSession()) {
+                ResultSequence gotResult = session1.submitRequest(request);
+                //mock result returned
+                assertEquals(result, gotResult);
+                contentSourcePool.error(contentSource);
+                //after an error, still one ContentSource
+                assertEquals(1, contentSourcePool.contentSources.size());
+                //and is the same contentsource, because IP is same
+                assertTrue(contentSourcePool.contentSources.contains(contentSource));
+            }
         }
 	}
 
@@ -1045,6 +1063,7 @@ class DefaultContentSourcePoolTest {
             ContentSource contentSource = contentSourcePool.get();
             if (contentSource == null) {
                 fail("ContentSource should not be null");
+                return;
             }
             String ip = contentSourcePool.getIPAddress(contentSource);
             assertEquals("127.0.0.1", ip);
@@ -1060,6 +1079,7 @@ class DefaultContentSourcePoolTest {
             ContentSource contentSource = contentSourcePool.get();
             if (contentSource == null) {
                 fail("ContentSource should not be null");
+                return;
             }
             String ip = contentSourcePool.getIPAddress(contentSource);
             assertEquals("127.0.0.1", ip);

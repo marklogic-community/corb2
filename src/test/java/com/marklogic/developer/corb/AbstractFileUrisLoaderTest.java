@@ -66,6 +66,7 @@ class AbstractFileUrisLoaderTest {
 
         @Override
         public void close() {
+            super.close();
         }
     }
 

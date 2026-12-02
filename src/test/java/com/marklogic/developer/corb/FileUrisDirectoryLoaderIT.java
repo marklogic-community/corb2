@@ -135,6 +135,7 @@ class FileUrisDirectoryLoaderIT {
     private void testFileUrisDirectoryLoader(Properties additionalProperties) throws Exception {
         if (additionalProperties == null || !additionalProperties.containsKey(Options.EXPORT_FILE_NAME)) {
             fail();
+            return;
         }
         Properties properties = new Properties();
         properties.putAll(getDefaultProperties());

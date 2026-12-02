@@ -291,24 +291,28 @@ class FileUrisXMLLoaderTest {
     @Test
     void testSelectRootNode() {
         List<String> nodes = testSelectNodes("/");
+        assertNotNull(nodes);
         assertEquals(1, nodes.size());
     }
 
     @Test
     void testSelectDocumentElement() {
         List<String> nodes = testSelectNodes("/*");
+        assertNotNull(nodes);
         assertEquals(1, nodes.size());
     }
 
     @Test
     void testSelectDocumentElementWithEnvelope() {
         List<String> nodes = testSelectNodes("/*", true);
+        assertNotNull(nodes);
         assertEquals(1, nodes.size());
     }
 
     @Test
     void testSelectAttributes() {
         List<String> nodes = testSelectNodes("/root/a/@*");
+        assertNotNull(nodes);
         assertEquals(3, nodes.size());
         assertTrue(nodes.contains(TEST1 + HTML_SUFFIX));
         assertTrue(nodes.contains(TEST2 + HTML_SUFFIX));
@@ -318,6 +322,7 @@ class FileUrisXMLLoaderTest {
     @Test
     void testSelectTextNodes() {
         List<String> nodes = testSelectNodes("/root/a/text()");
+        assertNotNull(nodes);
         assertEquals(3, nodes.size());
         assertTrue(nodes.contains(TEST1));
         assertTrue(nodes.contains(TEST2));
@@ -327,6 +332,7 @@ class FileUrisXMLLoaderTest {
     @Test
     void testSelectComments() {
         List<String> nodes = testSelectNodes("//comment()");
+        assertNotNull(nodes);
         assertEquals(1, nodes.size());
         assertTrue(nodes.contains("http://test.com/test1.html"));
     }
@@ -334,6 +340,7 @@ class FileUrisXMLLoaderTest {
     @Test
     void testSelectProcessingInstructions() {
         List<String> nodes = testSelectNodes("//processing-instruction()");
+        assertNotNull(nodes);
         assertEquals(1, nodes.size());
         assertTrue(nodes.contains("http://test.com/test2.html"));
     }
@@ -341,6 +348,7 @@ class FileUrisXMLLoaderTest {
     @Test
     void testSelectWithUnion() {
         List<String> nodes = testSelectNodes("//comment() | //@* | /*/*/text()");
+        assertNotNull(nodes);
         assertEquals(9, nodes.size());
         //comment()
         assertTrue(nodes.contains("http://test.com/test1.html"));

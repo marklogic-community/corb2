@@ -776,8 +776,9 @@ class ManagerTest {
         } catch (CorbException | RequestException ex) {
             LOG.log(Level.SEVERE, null, ex);
             fail();
+            return;
         }
-
+        assertNotNull(instance);
         assertNull(instance.properties.getProperty(Options.PROCESS_TASK));
         assertFalse(instance.options.isDoInstall());
         assertNull(instance.options.getUrisModule());

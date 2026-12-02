@@ -122,6 +122,7 @@ class ModuleExecutorTest {
         System.setProperty(Options.OPTIONS_FILE, OPTIONS_FILE);
         System.setProperty(Options.EXPORT_FILE_NAME, EXPORT_FILE_NAME);
         ModuleExecutor executor = this.buildModuleExecutorAndLoadProperties();
+        assertNotNull(executor);
         ContentSourcePool result = executor.getContentSourcePool();
 
         assertNotNull(result);
@@ -160,6 +161,7 @@ class ModuleExecutorTest {
         ModuleExecutor executor;
         try {
             executor = this.buildModuleExecutorAndLoadProperties();
+            assertNotNull(executor);
             String result = getOption(argVal, propName, executor.getProperties());
             assertNotNull(result);
         } catch (Exception ex) {
@@ -198,6 +200,7 @@ class ModuleExecutorTest {
         try {
             clearSystemProperties();
             ModuleExecutor executor = this.buildModuleExecutorAndLoadProperties();
+            assertNotNull(executor);
             TransformOptions result = executor.getOptions();
 
             assertNotNull(result);
@@ -213,6 +216,7 @@ class ModuleExecutorTest {
             clearSystemProperties();
             System.setProperty(Options.OPTIONS_FILE, OPTIONS_FILE);
             ModuleExecutor executor = this.buildModuleExecutorAndLoadProperties();
+            assertNotNull(executor);
             Properties result = executor.getProperties();
 
             assertNotNull(result);
@@ -229,6 +233,7 @@ class ModuleExecutorTest {
             String key = "systemProperty";
             System.setProperty(key, "hellowWorld");
             ModuleExecutor executor = this.buildModuleExecutorAndLoadProperties();
+            assertNotNull(executor);
             executor.csp = new DefaultContentSourcePool();
             executor.options = new TransformOptions();
             String result = executor.getProperty(key);
@@ -245,6 +250,7 @@ class ModuleExecutorTest {
         try {
             clearSystemProperties();
             ModuleExecutor executor = this.buildModuleExecutorAndLoadProperties();
+            assertNotNull(executor);
             executor.csp = new DefaultContentSourcePool();
             executor.options = new TransformOptions();
             String key = Options.PROCESS_TASK;
@@ -329,6 +335,7 @@ class ModuleExecutorTest {
         clearSystemProperties();
         try {
             ModuleExecutor executor = this.buildModuleExecutorAndLoadProperties();
+            assertNotNull(executor);
             assertNotNull(executor.csp);
         } catch (Exception ex) {
             LOG.log(Level.SEVERE, null, ex);
@@ -389,7 +396,9 @@ class ModuleExecutorTest {
 
         File output = new File(tempDir, "nested/deep/report.txt");
         assertTrue(output.exists());
-        assertTrue(output.getParentFile().isDirectory());
+        File parentDir = output.getParentFile();
+        assertNotNull(parentDir);
+        assertTrue(parentDir.isDirectory());
     }
 
     @Test
@@ -520,6 +529,7 @@ class ModuleExecutorTest {
             clearSystemProperties();
             System.setProperty(Options.OPTIONS_FILE, OPTIONS_FILE);
             ModuleExecutor executor = this.buildModuleExecutorAndLoadProperties();
+            assertNotNull(executor);
             Map<Object, Object> props = executor.getProperties();
 
             assertNotNull(props);

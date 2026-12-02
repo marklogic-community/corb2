@@ -144,7 +144,10 @@ class ExportToFileTaskTest {
         ExportToFileTask instance = new ExportToFileTask();
         instance.exportDir = tempFolder.resolve("nested/path").toString();
         File exportFile = instance.getExportFile("docs/example.txt");
-        assertTrue(exportFile.getParentFile().exists());
+        File parentDir = exportFile.getParentFile();
+        assertNotNull(parentDir);
+        assertTrue(parentDir.isDirectory());
+        assertTrue(parentDir.exists());
         assertEquals(new File(instance.exportDir, "docs/example.txt"), exportFile);
     }
 
@@ -160,6 +163,7 @@ class ExportToFileTaskTest {
     void testWriteToFileNullSequence() {
         ResultSequence seq = null;
         File file = writeResultFile(seq, "/testFile");
+        assertNotNull(file);
         assertFalse(file.exists());
     }
 
@@ -168,6 +172,7 @@ class ExportToFileTaskTest {
         ResultSequence seq = mock(ResultSequence.class);
         when(seq.hasNext()).thenReturn(Boolean.FALSE);
         File file = writeResultFile(seq, "/testFile");
+        assertNotNull(file);
         assertFalse(file.exists());
     }
 
@@ -181,6 +186,7 @@ class ExportToFileTaskTest {
         when(resultItem.getItem()).thenReturn(xdmItem);
         when(xdmItem.asString()).thenReturn("testWriteToFile");
         File file = writeResultFile(seq, "/testFile");
+        assertNotNull(file);
         assertTrue(file.exists());
     }
 

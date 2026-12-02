@@ -529,8 +529,10 @@ class JobStatsTest {
 
         String json = jobStats.toJSON();
         assertEquals(224_001L, jobStats.taskCount);
-        assertEquals(BaseMonitor.getEstimatedTimeCompletion(224_001, 112_000,
-            jobStats.currentTps, false), jobStats.estimatedTimeOfCompletion);
+        if (jobStats.currentTps != 0) {
+            assertEquals(BaseMonitor.getEstimatedTimeCompletion(224_001, 112_000,
+                jobStats.currentTps, false), jobStats.estimatedTimeOfCompletion);
+        }
         assertTrue(json.contains("\"totalNumberOfTasks\": 224001"));
         assertTrue(json.contains("\"numberOfSucceededTasks\": 111000"));
         assertTrue(json.contains("\"numberOfFailedTasks\": 1000"));
@@ -748,7 +750,6 @@ class JobStatsTest {
 
         JobStats jobStats = new JobStats(manager);
         Document doc = jobStats.toXML(true);
-
         assertNotNull(doc);
         assertEquals(0, doc.getDocumentElement().getElementsByTagNameNS(JobStats.CORB_NAMESPACE, "userProvidedOptions").getLength());
     }

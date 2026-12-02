@@ -284,7 +284,9 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
             //Ignore
             LOG.log(Level.FINE, "Encountered an issue collecting result status", e);
         }
-        LOG.log(Level.FINE, String.format("succeeded: %s failed: %s ",numSucceededUris, numFailedUris));
+        synchronized (lock) {
+            LOG.log(Level.FINE, String.format("succeeded: %s failed: %s ", numSucceededUris, numFailedUris));
+        }
     }
 
     /**
@@ -302,7 +304,12 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
      * @return true if running, false if paused
      */
     public boolean isRunning() {
-        return !isPaused;
+        pauseLock.lock();
+        try {
+            return !isPaused;
+        } finally {
+            pauseLock.unlock();
+        }
     }
 
     /**
@@ -311,7 +318,12 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
      * @return true if paused, false if running
      */
     public boolean isPaused() {
-        return isPaused;
+        pauseLock.lock();
+        try {
+            return isPaused;
+        } finally {
+            pauseLock.unlock();
+        }
     }
 
     /**
@@ -356,7 +368,9 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
      * @return list of failed URIs
      */
     public List<String> getFailedUris() {
-        return failedUris;
+        synchronized (lock) {
+            return failedUris;
+        }
     }
 
     /**
@@ -365,7 +379,9 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
      * @return the total number of failed URIs
      */
     public long getNumFailedUris() {
-        return numFailedUris;
+        synchronized (lock) {
+            return numFailedUris;
+        }
     }
 
     /**
@@ -374,7 +390,9 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
      * @return the total number of succeeded URIs
      */
     public long getNumSucceededUris() {
-        return numSucceededUris;
+        synchronized (lock) {
+            return numSucceededUris;
+        }
     }
 
     /**

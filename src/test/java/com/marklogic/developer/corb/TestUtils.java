@@ -107,7 +107,7 @@ public final class TestUtils {
     }
 
     public static File createTempFile(String prefix, String suffix) throws IOException {
-        File file = File.createTempFile(prefix, suffix);
+        File file = Files.createTempFile(prefix, suffix).toFile();
         file.deleteOnExit();
         return file;
     }

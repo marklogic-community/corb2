@@ -70,6 +70,8 @@ class OneWaySSLConfigTest {
         try {
             assertNull(instance.getTrustManagers());
         } catch (NoSuchAlgorithmException e) {
+            java.util.logging.Logger.getLogger(OneWaySSLConfigTest.class.getName())
+                .log(java.util.logging.Level.SEVERE, "Unexpected JDK trust manager algorithm failure", e);
             fail("Unexpected JDK trust manager algorithm failure");
         }
     }

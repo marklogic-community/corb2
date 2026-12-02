@@ -131,7 +131,7 @@ class FileUrisZipLoaderTest {
         try (FileUrisZipLoader loader = new FileUrisZipLoader()) {
             try (ZipFile zipFile = new ZipFile(TEST_ZIP_FILE)) {
                 loader.zipFile = zipFile;
-                ZipEntry entry = zipFile.stream().filter(z -> !z.isDirectory() && !z.getName().endsWith(".pdf")).findFirst().orElse(null);
+                ZipEntry entry = zipFile.stream().filter(z -> !z.isDirectory() && !z.getName().endsWith(".pdf")).findFirst().orElseThrow(() -> new AssertionError("No PDF file found"));
                 assertNotNull(entry);
                 Map<String, String> metadata = loader.getMetadata(entry);
                 assertFalse(metadata.containsKey(FileUrisZipLoader.META_COMMENT));

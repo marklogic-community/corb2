@@ -257,7 +257,7 @@ class PrivateKeyDecrypterTest {
     @Test
     void testDoDecryptWithBase64PemPrivateKey() throws Exception {
         KeyPairGenerator keyPairGenerator = KeyPairGenerator.getInstance(ALGORITHM);
-        keyPairGenerator.initialize(1024);
+        keyPairGenerator.initialize(2048);
         KeyPair keyPair = keyPairGenerator.generateKeyPair();
 
         Cipher cipher = Cipher.getInstance(ALGORITHM);
