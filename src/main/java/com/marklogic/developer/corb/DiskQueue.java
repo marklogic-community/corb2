@@ -165,8 +165,8 @@ public class DiskQueue<E extends Serializable> extends AbstractQueue<String> {
         if (tempDir != null && !(tempDir.exists() && tempDir.isDirectory() && tempDir.canWrite())) {
             throw new InvalidParameterException(DiskQueue.class.getSimpleName() + " temporary directory must exist and be writable");
         }
+        this.tempDir = tempDir != null ? tempDir : new File(System.getProperty("java.io.tmpdir"));
 
-        this.tempDir = tempDir;
         memoryQueue = new MemoryQueue<>(maxInMemorySize);
         refillMemoryRatio = DEFAULT_REFILL_RATIO;
     }
@@ -234,7 +234,7 @@ public class DiskQueue<E extends Serializable> extends AbstractQueue<String> {
      */
     private void openFile() throws IOException {
         if (fileQueue == null) {
-            fileQueue = File.createTempFile(DiskQueue.class.getSimpleName() + "-backingstore-", null, tempDir);
+            fileQueue = Files.createTempFile(tempDir.toPath(), DiskQueue.class.getSimpleName() + "-backingstore-", null).toFile();
             fileQueue.deleteOnExit();
             LOG.log(Level.INFO, () -> MessageFormat.format("created backing store {0}", fileQueue.getAbsolutePath()));
             fileOut = Files.newBufferedWriter(fileQueue.toPath());
