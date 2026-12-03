@@ -104,7 +104,9 @@ class AbstractFileUrisLoaderTest {
         File root = Files.createTempDirectory("corb-loader-root").toFile();
         root.deleteOnExit();
         File nested = new File(root, "nested/child.txt");
-        assertTrue(nested.getParentFile().mkdirs());
+        File parent = nested.getParentFile();
+        assertNotNull(parent);
+        assertTrue(parent.mkdirs());
         assertTrue(nested.createNewFile());
         nested.deleteOnExit();
 

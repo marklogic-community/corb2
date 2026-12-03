@@ -60,6 +60,7 @@ class AbstractJsonFileUrisLoaderTest {
 
         @Override
         public void close() {
+            super.close();
         }
     }
 
