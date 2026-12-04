@@ -369,6 +369,7 @@ class FileUrisStreamingXMLLoaderTest {
         } catch (IOException ex) {
             LOG.log(Level.SEVERE, null, ex);
             fail();
+            return;
         }
         assertNotNull(tempDir);
         assertEquals(0, tempDir.getParent().compareTo(Paths.get(BUU_DIR)));
