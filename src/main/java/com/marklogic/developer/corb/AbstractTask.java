@@ -360,8 +360,12 @@ public abstract class AbstractTask implements Task {
      */
     @Override
     public String[] call() throws Exception {
+        int initialBatchSize = inputUris != null ? inputUris.length : 0;
+        PausableThreadPoolExecutor.setCurrentBatchSize(initialBatchSize);
         try {
-            return invokeModule();
+            String[] result = invokeModule();
+            PausableThreadPoolExecutor.setCurrentBatchSize(result != null ? result.length : 0);
+            return result;
         } finally {
             cleanup();
         }

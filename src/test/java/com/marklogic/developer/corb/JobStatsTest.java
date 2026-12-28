@@ -860,4 +860,136 @@ class JobStatsTest {
         // rankingElement should have been appended (both URIs grouped under same rank)
         assertTrue(parent.hasChildNodes());
     }
+
+    @Test
+    void testRefreshMonitorStatsWithBatchSizeCalculatesUriBasedEta() throws Exception {
+        Manager manager = mock(Manager.class);
+        TransformOptions options = new TransformOptions();
+        options.setBatchSize(25);
+        when(manager.getOptions()).thenReturn(options);
+        long now = System.currentTimeMillis();
+        when(manager.getStartMillis()).thenReturn(now - 20_000L);
+        when(manager.getEndMillis()).thenReturn(0L);
+
+        PausableThreadPoolExecutor executor = new PausableThreadPoolExecutor(
+            1, 1, 10, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.LinkedBlockingQueue<>(),
+            new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()
+        );
+        java.util.concurrent.CompletionService<String[]> cs = new java.util.concurrent.ExecutorCompletionService<>(executor);
+        Session session = mock(Session.class);
+        ContentSource contentSource = mock(ContentSource.class);
+        when(contentSource.newSession()).thenReturn(session);
+        ContentSourcePool csp = mock(ContentSourcePool.class);
+        when(csp.get()).thenReturn(contentSource);
+        ModuleInvoke request = mock(ModuleInvoke.class);
+        ResultSequence seq = mock(ResultSequence.class);
+        when(session.newModuleInvoke(any())).thenReturn(request);
+        when(session.submitRequest(any(Request.class))).thenReturn(seq);
+
+        for (int b = 0; b < 9; b++) {
+            String[] uris = new String[25];
+            for (int i = 0; i < 25; i++) {
+                uris[i] = "/b" + b + "/u" + i + ".xml";
+            }
+            Transform task = new Transform();
+            task.setContentSourcePool(csp);
+            task.setModuleURI("process.xqy");
+            task.setInputURI(uris);
+            task.setProperties(new Properties());
+            cs.submit(task);
+            cs.take().get();
+        }
+        executor.shutdown();
+        assertTrue(executor.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+
+        Monitor monitor = mock(Monitor.class);
+        when(monitor.getTaskCount()).thenReturn(250L);
+        when(monitor.getThreadPoolExecutor()).thenReturn(executor);
+
+        JobStats jobStats = new JobStats(manager);
+        jobStats.startMillis = now - 20_000L;
+        jobStats.prevMillis = 0L;
+        jobStats.refreshMonitorStats(monitor);
+
+        Document doc = XmlUtils.newSecureDocumentBuilderFactoryInstance().newDocumentBuilder().newDocument();
+        Element jobEl = jobStats.createJobElement(doc, true);
+        String succeeded = jobEl.getElementsByTagNameNS(JobStats.CORB_NAMESPACE, "numberOfSucceededTasks").item(0).getTextContent();
+        String failed = jobEl.getElementsByTagNameNS(JobStats.CORB_NAMESPACE, "numberOfFailedTasks").item(0).getTextContent();
+
+        // 9 batches of 25 = 225 URIs succeeded (25 remaining), NOT 9 succeeded (241 remaining).
+        assertEquals("225", succeeded);
+        assertEquals("0", failed);
+        // At ~225 URIs / 20s (~11.25 URI/s), 25 remaining URIs take ~2s (definitely < 30s).
+        // Under the buggy batch-count code, 241 remaining / (9/20) ~= 535s (~00:08:55).
+        assertNotNull(jobStats.estimatedTimeOfCompletion);
+        assertTrue(jobStats.estimatedTimeOfCompletion.startsWith("00:00:"),
+            "Expected URI-based ETA under 1 minute, got: " + jobStats.estimatedTimeOfCompletion);
+    }
+
+    @Test
+    void testRefreshMonitorStatsZeroProgress() throws Exception {
+        Manager manager = mock(Manager.class);
+        TransformOptions options = new TransformOptions();
+        options.setBatchSize(25);
+        when(manager.getOptions()).thenReturn(options);
+        long now = System.currentTimeMillis();
+        when(manager.getStartMillis()).thenReturn(now - 20_000L);
+        when(manager.getEndMillis()).thenReturn(0L);
+
+        PausableThreadPoolExecutor executor = mock(PausableThreadPoolExecutor.class);
+        when(executor.getNumSucceededUris()).thenReturn(0L);
+        when(executor.getNumFailedUris()).thenReturn(0L);
+        when(executor.getTopUris()).thenReturn(Collections.emptyMap());
+        when(executor.getFailedUris()).thenReturn(Collections.emptyList());
+
+        Monitor monitor = mock(Monitor.class);
+        when(monitor.getTaskCount()).thenReturn(250L);
+        when(monitor.getThreadPoolExecutor()).thenReturn(executor);
+
+        JobStats jobStats = new JobStats(manager);
+        jobStats.startMillis = now - 20_000L;
+        jobStats.prevMillis = 0L;
+        jobStats.refreshMonitorStats(monitor);
+
+        Document doc = XmlUtils.newSecureDocumentBuilderFactoryInstance().newDocumentBuilder().newDocument();
+        Element jobEl = jobStats.createJobElement(doc, true);
+        assertEquals("0", jobEl.getElementsByTagNameNS(JobStats.CORB_NAMESPACE, "numberOfSucceededTasks").item(0).getTextContent());
+        assertEquals("0", jobEl.getElementsByTagNameNS(JobStats.CORB_NAMESPACE, "numberOfFailedTasks").item(0).getTextContent());
+        assertEquals(0d, jobStats.avgTps, 0.0001d);
+    }
+
+    @Test
+    void testRefreshMonitorStatsCompletedBatchJobUsesUriCountForAvgTxTime() throws Exception {
+        Manager manager = mock(Manager.class);
+        TransformOptions options = new TransformOptions();
+        options.setBatchSize(25);
+        when(manager.getOptions()).thenReturn(options);
+        long now = System.currentTimeMillis();
+        when(manager.getStartMillis()).thenReturn(now - 10_000L);
+        when(manager.getTransformStartMillis()).thenReturn(now - 10_000L);
+        when(manager.getEndMillis()).thenReturn(now);
+
+        PausableThreadPoolExecutor executor = mock(PausableThreadPoolExecutor.class);
+        when(executor.getNumSucceededUris()).thenReturn(250L);
+        when(executor.getNumFailedUris()).thenReturn(0L);
+        when(executor.getTopUris()).thenReturn(Collections.emptyMap());
+        when(executor.getFailedUris()).thenReturn(Collections.emptyList());
+
+        Monitor monitor = mock(Monitor.class);
+        when(monitor.getTaskCount()).thenReturn(250L);
+        when(monitor.getThreadPoolExecutor()).thenReturn(executor);
+
+        JobStats jobStats = new JobStats(manager);
+        jobStats.refreshMonitorStats(monitor);
+
+        Document doc = XmlUtils.newSecureDocumentBuilderFactoryInstance().newDocumentBuilder().newDocument();
+        Element jobEl = jobStats.createJobElement(doc, true);
+        double avgTx = Double.parseDouble(jobEl.getElementsByTagNameNS(JobStats.CORB_NAMESPACE, "averageTransactionTimeInMillis").item(0).getTextContent());
+
+        assertNull(jobStats.estimatedTimeOfCompletion);
+        assertEquals("250", jobEl.getElementsByTagNameNS(JobStats.CORB_NAMESPACE, "numberOfSucceededTasks").item(0).getTextContent());
+        // ~10,000 ms / 250 URIs = ~40 ms/URI (not 1,000 ms/batch)
+        assertTrue(avgTx < 200d, "Expected averageTransactionTimeInMillis per URI, got: " + avgTx);
+    }
 }

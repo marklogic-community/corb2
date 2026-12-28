@@ -128,6 +128,25 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
     private final ThreadLocal<String> threadName = new ThreadLocal<>();
 
     /**
+     * ThreadLocal storing the URI count of the batch currently executing on an executor worker thread.
+     * Initialized to {@code 1} in {@link #beforeExecute(Thread, Runnable)} and cleared in
+     * {@link #afterExecute(Runnable, Throwable)} so non-executor calls remain no-ops.
+     */
+    private static final ThreadLocal<Integer> CURRENT_BATCH_SIZE = new ThreadLocal<>();
+
+    /**
+     * Updates the URI count for the batch currently executing on an active executor worker thread.
+     * No-op when called outside {@link PausableThreadPoolExecutor} execution.
+     *
+     * @param size number of URIs in the active batch
+     */
+    static void setCurrentBatchSize(int size) {
+        if (CURRENT_BATCH_SIZE.get() != null) {
+            CURRENT_BATCH_SIZE.set(Math.max(0, size));
+        }
+    }
+
+    /**
      * Maximum number of failed URIs to capture for reporting.
      * Configured via {@link TransformOptions#getNumberOfFailedUris()}.
      */
@@ -230,6 +249,7 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
             t.interrupt();
         } finally {
             pauseLock.unlock();
+            CURRENT_BATCH_SIZE.set(1);
             startTime.set(System.nanoTime());
         }
     }
@@ -257,6 +277,8 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
     @Override
     protected void afterExecute(Runnable r, Throwable t) {
         super.afterExecute(r, t);
+        Integer batchSize = CURRENT_BATCH_SIZE.get();
+        int uriCount = batchSize != null ? batchSize : 1;
         try {
             String result = Thread.currentThread().getName();
             Thread.currentThread().setName(threadName.get());
@@ -268,11 +290,11 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
                         if (tokens.length > 1 && !tokens[1].isEmpty() && failedUris.size() < numFailedUrisToCapture) {
                             failedUris.add(tokens[1]);
                         }
-                        numFailedUris++;
+                        numFailedUris += uriCount;
                     }
                 } else {
                     synchronized (lock) {
-                        numSucceededUris++;
+                        numSucceededUris += uriCount;
                     }
                     long endTime = System.nanoTime();
                     long taskTime = endTime - startTime.get();
@@ -283,6 +305,8 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
         } catch (Exception e) {
             //Ignore
             LOG.log(Level.FINE, "Encountered an issue collecting result status", e);
+        } finally {
+            CURRENT_BATCH_SIZE.remove();
         }
         LOG.log(Level.FINE, String.format("succeeded: %s failed: %s ",numSucceededUris, numFailedUris));
     }
@@ -360,21 +384,25 @@ public class PausableThreadPoolExecutor extends ThreadPoolExecutor {
     }
 
     /**
-     * Gets the total count of failed task executions.
+     * Gets the total count of failed URIs processed.
      *
      * @return the total number of failed URIs
      */
     public long getNumFailedUris() {
-        return numFailedUris;
+        synchronized (lock) {
+            return numFailedUris;
+        }
     }
 
     /**
-     * Gets the total count of successful task executions.
+     * Gets the total count of succeeded URIs processed.
      *
      * @return the total number of succeeded URIs
      */
     public long getNumSucceededUris() {
-        return numSucceededUris;
+        synchronized (lock) {
+            return numSucceededUris;
+        }
     }
 
     /**
