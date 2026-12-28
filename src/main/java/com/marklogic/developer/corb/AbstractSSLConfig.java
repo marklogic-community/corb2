@@ -42,6 +42,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -94,12 +95,22 @@ public abstract class AbstractSSLConfig implements SSLConfig {
     private static final Logger LOG = Logger.getLogger(AbstractSSLConfig.class.getName());
 
     /**
+     * Tracks whether the missing {@link Options#SSL_PROPERTIES_FILE} INFO message has been logged
+     * for the current configuration on this instance.
+     */
+    private final AtomicBoolean missingPropertiesFileLogged = new AtomicBoolean(false);
+
+    /**
      * Sets the configuration properties.
+     * Resets the missing-properties-file log guard when a distinct {@link Properties} instance is supplied.
      *
      * @param props the Properties object containing SSL configuration
      */
     @Override
 	public void setProperties(Properties props){
+		if (this.properties != props) {
+			missingPropertiesFileLogged.set(false);
+		}
 		this.properties = props;
 	}
 
@@ -287,7 +298,7 @@ public abstract class AbstractSSLConfig implements SSLConfig {
             } else {
                 throw new IllegalStateException("Unable to load " + securityFileName);
             }
-        } else {
+        } else if (missingPropertiesFileLogged.compareAndSet(false, true)) {
             LOG.log(Level.INFO, () -> MessageFormat.format("Property {0} not present", SSL_PROPERTIES_FILE));
         }
     }
