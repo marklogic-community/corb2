@@ -1704,25 +1704,96 @@ class ManagerTest {
     }
 
     @Test
-    void testLogIfNotLowMemory() {
+    void testLogIfNotLowMemoryWhenMaxMemoryHasHeadroom() {
         testLogger.clear();
+        Runtime runtime = Runtime.getRuntime();
+        long freeMemory = runtime.freeMemory();
+        long usedMemory = runtime.totalMemory() - freeMemory;
+        // Ensure freeMemory < 20% of maxMemory (triggers old bug),
+        // while (maxMemory - usedMemory) >= 20% of maxMemory (no real pressure).
+        long maxMemory = Math.max(freeMemory * 6L, (long) Math.ceil(usedMemory / 0.5d)) + (1024L * 1024L);
         try (Manager manager = new Manager()) {
-            manager.logIfLowMemory(Runtime.getRuntime().totalMemory());
+            manager.logIfLowMemory(maxMemory);
         }
         List<LogRecord> records = testLogger.getLogRecords();
         assertEquals(0, records.size());
     }
 
     @Test
-    void testLogLowMemory() {
+    void testLogIfNotLowMemory() {
         testLogger.clear();
         try (Manager manager = new Manager()) {
-            manager.logIfLowMemory(Runtime.getRuntime().freeMemory() * 6);
+            manager.logIfLowMemory(Runtime.getRuntime().maxMemory());
+        }
+        List<LogRecord> records = testLogger.getLogRecords();
+        assertEquals(0, records.size());
+    }
+
+    @Test
+    void testLogIfNotLowMemoryWhenAllocatedHeapIsNearlyFull() {
+        testLogger.clear();
+        long mib = 1024L * 1024L;
+        // Allocated heap is 256 MiB with only 20 MiB free (7.8% of totalMemory),
+        // but maxMemory is 4096 MiB (236 MiB used => 3860 MiB available = 94.2%).
+        try (Manager manager = new Manager()) {
+            manager.logIfLowMemory(4096L * mib, 256L * mib, 20L * mib);
+        }
+        assertEquals(0, testLogger.getLogRecords().size());
+    }
+
+    @Test
+    void testLogIfNotLowMemoryAtExactThreshold() {
+        testLogger.clear();
+        long mib = 1024L * 1024L;
+        // Exactly 80% used (20% available) should not warn.
+        try (Manager manager = new Manager()) {
+            manager.logIfLowMemory(1000L * mib, 1000L * mib, 200L * mib);
+        }
+        assertEquals(0, testLogger.getLogRecords().size());
+    }
+
+    @Test
+    void testLogLowMemoryJustBelowThreshold() {
+        testLogger.clear();
+        long mib = 1024L * 1024L;
+        // 1 byte past 80% used (< 20% available) should warn.
+        try (Manager manager = new Manager()) {
+            manager.logIfLowMemory(1000L * mib, 1000L * mib, 200L * mib - 1L);
         }
         List<LogRecord> records = testLogger.getLogRecords();
         assertEquals(2, records.size());
         assertEquals(Level.WARNING, records.get(0).getLevel());
         assertEquals(Level.WARNING, records.get(1).getLevel());
+        assertEquals("free memory: 199 MiB of 1,000", records.get(0).getMessage());
+    }
+
+    @Test
+    void testLogLowMemoryWhenPartiallyExpandedHeap() {
+        testLogger.clear();
+        long mib = 1024L * 1024L;
+        // 900 MiB allocated, 50 MiB free => 850 MiB used => 150 MiB available of 1000 MiB (15%).
+        try (Manager manager = new Manager()) {
+            manager.logIfLowMemory(1000L * mib, 900L * mib, 50L * mib);
+        }
+        List<LogRecord> records = testLogger.getLogRecords();
+        assertEquals(2, records.size());
+        assertEquals(Level.WARNING, records.get(0).getLevel());
+        assertEquals(Level.WARNING, records.get(1).getLevel());
+        assertEquals("free memory: 150 MiB of 1,000", records.get(0).getMessage());
+    }
+
+    @Test
+    void testLogLowMemory() {
+        testLogger.clear();
+        long mib = 1024L * 1024L;
+        try (Manager manager = new Manager()) {
+            manager.logIfLowMemory(1000L * mib, 1000L * mib, 100L * mib);
+        }
+        List<LogRecord> records = testLogger.getLogRecords();
+        assertEquals(2, records.size());
+        assertEquals(Level.WARNING, records.get(0).getLevel());
+        assertEquals(Level.WARNING, records.get(1).getLevel());
+        assertEquals("free memory: 100 MiB of 1,000", records.get(0).getMessage());
     }
 
     @Test

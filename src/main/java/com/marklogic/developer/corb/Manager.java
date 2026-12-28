@@ -1505,23 +1505,38 @@ public class Manager extends AbstractManager implements Closeable {
                 LOG.log(INFO, MessageFormat.format("received {0,number}/{1,number}{2}", urisCount, expectedTotalCount, redactUris ? "" : ": " + uri));
             }
             if (0 == urisCount % 25000) {
-                long totalMemory = Runtime.getRuntime().totalMemory(); //according to java doc this value may vary over time
-                logIfLowMemory(totalMemory);
+                long maxMemory = Runtime.getRuntime().maxMemory();
+                logIfLowMemory(maxMemory);
             }
         }
         return urisCount;
     }
 
     /**
-     * Logs a warning if available memory is low (less than 20% of total).
+     * Logs a warning if available heap memory is low (less than 20% of maximum heap memory).
      *
-     * @param totalMemory the total available memory in bytes
+     * @param maxMemory the maximum heap memory in bytes
      */
-    protected void logIfLowMemory(long totalMemory) {
-        long freeMemory = Runtime.getRuntime().freeMemory();
-        if (freeMemory < totalMemory * 0.2d) { //less than 20% of total memory
+    protected void logIfLowMemory(long maxMemory) {
+        Runtime runtime = Runtime.getRuntime();
+        logIfLowMemory(maxMemory, runtime.totalMemory(), runtime.freeMemory());
+    }
+
+    /**
+     * Logs a warning if available heap memory is low (less than 20% of maximum heap memory).
+     * Available memory is computed from {@code maxMemory - (totalMemory - freeMemory)} rather than
+     * comparing {@code freeMemory} against the currently allocated heap ({@code totalMemory}).
+     *
+     * @param maxMemory the maximum heap memory in bytes
+     * @param totalMemory the currently allocated heap memory in bytes
+     * @param freeMemory the free memory within the currently allocated heap in bytes
+     */
+    protected void logIfLowMemory(long maxMemory, long totalMemory, long freeMemory) {
+        long usedMemory = totalMemory - freeMemory;
+        long availableMemory = maxMemory - usedMemory;
+        if (availableMemory < maxMemory * 0.2d) { //less than 20% of max memory
             final int megabytes = 1024 * 1024;
-            LOG.log(WARNING, () -> MessageFormat.format("free memory: {0,number} MiB of {1,number}", freeMemory / megabytes, totalMemory / megabytes));
+            LOG.log(WARNING, () -> MessageFormat.format("free memory: {0,number} MiB of {1,number}", availableMemory / megabytes, maxMemory / megabytes));
             LOG.warning("Consider increasing max heap size and using -XX:+UseConcMarkSweepGC");
         }
     }
